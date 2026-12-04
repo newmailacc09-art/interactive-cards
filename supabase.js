@@ -33,19 +33,11 @@ function trackCardEvent(cardSlug, recipientName, eventType, action, noCount) {
       action: action,
       no_count: noCount || 0
     });
-    // sendBeacon survives the page being closed right after a click,
-    // which is what happens when someone taps Yes and closes the card.
-    // Fall back to fetch with keepalive for the same reason.
-    if (navigator.sendBeacon) {
-      var blob = new Blob([payload], { type: "application/json" });
-      // sendBeacon cannot set custom headers, so pass the key in the URL
-      // as a query param — Supabase accepts apikey as a query parameter.
-      var ok = navigator.sendBeacon(
-        SUPABASE_URL + "/rest/v1/card_events?apikey=" + encodeURIComponent(SUPABASE_ANON_KEY),
-        blob
-      );
-      if (ok) return;
-    }
+    // fetch with keepalive survives the page being closed right after a
+    // click, which is what happens when someone taps Yes and closes the
+    // card. (sendBeacon was tried and did NOT reach Supabase, so it is
+    // deliberately not used here — fetch with keepalive is the reliable
+    // path that was verified working on 2026-12-04.)
     fetch(SUPABASE_URL + "/rest/v1/card_events", {
       method: "POST",
       keepalive: true,
