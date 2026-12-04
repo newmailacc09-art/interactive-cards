@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Card Stats — Interactive Cards</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Quicksand", system-ui, sans-serif; background: #fff5f8; color: #4a1030; padding: 20px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  p.sub { color: #8a4a63; margin: 0 0 20px; }
+  .topbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  a.btn, button.btn { display: inline-block; padding: 10px 16px; border-radius: 999px; border: none; cursor: pointer;
+    background: #e8436e; color: #fff; font-weight: 700; font-size: 0.95rem; text-decoration: none; font-family: inherit; }
+  a.btn.ghost, button.btn.ghost { background: #fff; color: #e8436e; border: 2px solid #e8436e; }
+  .card { background: #fff; border-radius: 16px; padding: 18px; margin-bottom: 16px; box-shadow: 0 4px 18px rgba(232,67,110,.12); }
+  .card h2 { margin: 0 0 4px; font-size: 1.25rem; }
+  .card .meta { color: #8a4a63; font-size: 0.9rem; margin-bottom: 12px; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat { background: #ffe9f0; border-radius: 12px; padding: 10px 14px; min-width: 110px; }
+  .stat b { display: block; font-size: 1.5rem; color: #e8436e; }
+  .stat span { font-size: 0.85rem; color: #8a4a63; }
+  .yes { color: #1e7d46; font-weight: 700; }
+  .no-yet { color: #b3541e; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #ffe0ea; }
+  th { color: #8a4a63; }
+  .notice { background: #fff3cd; border: 1px solid #f0d48a; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  .notice code { background: #fff; padding: 2px 6px; border-radius: 6px; }
+  .muted { color: #8a4a63; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; }
+  .pill.no { background: #ffe3e3; color: #a33; }
+  .pill.yes { background: #dcf5e5; color: #1e7d46; }
+  .pill.open { background: #e3efff; color: #2456a8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>💌 Card Stats</h1>
+  <p class="sub">Kis ne card khola, kitni dafa No kiya, aur kab Yes kiya — sab yahan dikhega.</p>
+  <div class="topbar">
+    <a class="btn" href="index.html">← Card banayen</a>
+    <a class="btn ghost" href="hira.html">Hira ka card</a>
+    <button class="btn ghost" id="refreshBtn" type="button">↻ Refresh</button>
+  </div>
+
+  <div id="setupNotice" class="notice" style="display:none">
+    <b>Supabase key abhi nahi lagi.</b><br>
+    <code>supabase.js</code> mein <code>PASTE_YOUR_ANON_KEY_HERE</code> ki jagah apni
+    <b>anon public</b> key paste karein (Supabase dashboard → Settings → API Keys).
+    Uske baad ye page live data dikhayega.
+  </div>
+
+  <div id="status" class="muted">Loading…</div>
+  <div id="summary"></div>
+
+  <div class="card">
+    <h2>Recent activity</h2>
+    <div id="recent"><p class="muted">Loading…</p></div>
+  </div>
+</div>
+
+<script src="supabase.js"></script>
+<script>
+(function () {
+  var summaryEl = document.getElementById("summary");
+  var recentEl = document.getElementById("recent");
+  var statusEl = document.getElementById("status");
+  var noticeEl = document.getElementById("setupNotice");
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function fmtTime(t) {
+    try { return new Date(t).toLocaleString(); } catch (e) { return t || ""; }
+  }
+  function eventName(e) {
+    var names = { valentine: "Valentine 💌", seeyou: "Can I See You 👀", coffee: "Coffee Date ☕",
+      kiss: "Kiss 💋", hug: "Hug 🤗", sorry: "Sorry 🥺", thanks: "Thank You 🙏" };
+    return names[e] || e || "—";
+  }
+
+  function render(rows) {
+    if (!rows || !rows.length) {
+      statusEl.textContent = "Abhi koi activity nahi hai — jab koi card kholega ya No/Yes karega, yahan aa jayega.";
+      summaryEl.innerHTML = "";
+      recentEl.innerHTML = "<p class='muted'>No events yet.</p>";
+      return;
+    }
+    statusEl.textContent = rows.length + " events mile — auto-refresh har 30 second.";
+
+    // Group by card_slug
+    var groups = {};
+    rows.forEach(function (r) {
+      var g = groups[r.card_slug] || (groups[r.card_slug] = {
+        slug: r.card_slug, recipient: r.recipient_name, event: r.event_type,
+        opens: 0, nos: 0, yes: false, last: null
+      });
+      if (r.recipient_name) g.recipient = r.recipient_name;
+      if (r.event_type) g.event = r.event_type;
+      if (r.action === "card_opened") g.opens++;
+      if (r.action === "no_click") g.nos++;
+      if (r.action === "yes_click") g.yes = true;
+      if (!g.last || r.created_at > g.last) g.last = r.created_at;
+    });
+
+    var html = "";
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k];
+      html += '<div class="card"><h2>' + esc(g.recipient || "Someone") + " — " + esc(eventName(g.event)) + "</h2>"
+        + '<div class="meta">Card: <code>' + esc(g.slug) + "</code></div>"
+        + '<div class="stats">'
+        + '<div class="stat"><b>' + g.opens + '</b><span>card khula</span></div>'
+        + '<div class="stat"><b>' + g.nos + '</b><span>No clicks</span></div>'
+        + '<div class="stat"><b>' + (g.yes ? "YES 🎉" : "—") + '</b><span>' + (g.yes ? "Yes kar diya" : "Abhi Yes nahi kiya") + "</span></div>"
+        + "</div>"
+        + '<p class="' + (g.yes ? "yes" : "no-yet") + '">'
+        + (g.yes ? "✅ Yes ho gaya!" : "⏳ Abhi Yes ka intezar hai — " + g.nos + " dafa No kiya hai.")
+        + '</p><p class="muted">Last activity: ' + esc(fmtTime(g.last)) + "</p></div>";
+    });
+    summaryEl.innerHTML = html;
+
+    var recent = rows.slice(0, 30);
+    var t = "<table><tr><th>Waqt</th><th>Card</th><th>Action</th><th>No count</th></tr>";
+    recent.forEach(function (r) {
+      var pill = r.action === "yes_click" ? "yes" : (r.action === "no_click" ? "no" : "open");
+      t += "<tr><td>" + esc(fmtTime(r.created_at)) + "</td><td>" + esc(r.recipient_name || r.card_slug)
+        + "</td><td><span class='pill " + pill + "'>" + esc(r.action) + "</span></td><td>" + (r.no_count || 0) + "</td></tr>";
+    });
+    recentEl.innerHTML = t + "</table>";
+  }
+
+  function load() {
+    if (!supabaseReady()) {
+      noticeEl.style.display = "block";
+      statusEl.textContent = "Stats ke liye Supabase key chahiye.";
+      recentEl.innerHTML = "<p class='muted'>Key lagne ke baad data yahan dikhega.</p>";
+      return;
+    }
+    noticeEl.style.display = "none";
+    statusEl.textContent = "Loading…";
+    supabaseFetchEvents(500).then(function (rows) {
+      if (rows === null) { statusEl.textContent = "Supabase key nahi lagi."; return; }
+      render(rows);
+    });
+  }
+
+  document.getElementById("refreshBtn").addEventListener("click", load);
+  load();
+  setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>
